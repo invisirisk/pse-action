@@ -459,7 +459,7 @@ async function run({
     exportVariable('IR_TOKEN', env.IR_TOKEN);
     info('Secure sign-in succeeded.');
   } else {
-    info(debugEnabled, 'Using provided API token.');
+    debug(debugEnabled, 'Using provided API token.');
   }
 
   console.log(`Running PSE setup in ${env.MODE || 'native'} mode...`);
