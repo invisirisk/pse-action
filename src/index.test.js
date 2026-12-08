@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   buildOidcExchangeUrl,
+  buildRuntimeEnv,
   exchangeOidcForToken,
   extractTokenFromExchangeResponse,
   matrixIdentity,
@@ -175,6 +176,32 @@ test('runBootstrap sets mode to native for docker-intercept or missing MODE', ()
     assert.match(opts.env.BOOTSTRAP_URL, /mode=sidecar/);
   });
   assert.ok(called);
+});
+
+test('runBootstrap forwards classification mode only when set', () => {
+  const urls = [];
+  const capture = (cmd, args, opts) => urls.push(opts.env.BOOTSTRAP_URL);
+  runBootstrap({ IR_URL: 'https://ir.example', IR_TOKEN: 'token', IR_CLASSIFICATION_MODE: 'off' }, capture);
+  runBootstrap({ IR_URL: 'https://ir.example', IR_TOKEN: 'token' }, capture);
+  assert.match(urls[0], /[?&]classification=off(&|$)/);
+  assert.doesNotMatch(urls[1], /classification=/);
+});
+
+test('buildRuntimeEnv prefers the classification input over the environment', () => {
+  const inputs = { api_url: 'https://ir.example', app_token: 'token', classification: ' OFF ' };
+  const env = buildRuntimeEnv((name) => inputs[name] || '', { IR_CLASSIFICATION_MODE: 'external' });
+  assert.equal(env.IR_CLASSIFICATION_MODE, 'off');
+
+  const fromEnv = buildRuntimeEnv((name) => (name === 'api_url' ? 'https://ir.example' : ''), { IR_CLASSIFICATION_MODE: 'external' });
+  assert.equal(fromEnv.IR_CLASSIFICATION_MODE, 'external');
+});
+
+test('buildRuntimeEnv rejects an unknown classification mode', () => {
+  const inputs = { api_url: 'https://ir.example', classification: 'disabled' };
+  assert.throws(
+    () => buildRuntimeEnv((name) => inputs[name] || '', {}),
+    /Invalid classification "disabled"\. Use one of: native, external, off\./,
+  );
 });
 
 test('run passes pse_image_tag through to bootstrap environment', async () => {
