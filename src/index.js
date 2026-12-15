@@ -5,6 +5,8 @@ const { buildEnv, exportVariable, getInput, handleDeprecatedInputs, maskSecret, 
 
 const DEFAULT_OIDC_AUDIENCE = 'invisirisk-oidc-validator';
 
+const CLASSIFICATION_MODES = ['native', 'external', 'off'];
+
 function info(message) {
   console.log(`[BAF] ${message}`);
 }
@@ -318,6 +320,9 @@ function runBootstrap(env, execFile = execFileSync) {
     mode: !env.MODE || env.MODE === "docker-intercept" ? "native" : env.MODE,
     runner: env.RUNNER || 'github',
   });
+  if (env.IR_CLASSIFICATION_MODE) {
+    bootstrapParams.set('classification', env.IR_CLASSIFICATION_MODE);
+  }
   if (env.PSE_JOB_IDENTIFIER) {
     bootstrapParams.set('job_identifier', env.PSE_JOB_IDENTIFIER);
   }
@@ -364,6 +369,15 @@ function buildRuntimeEnv(inputReader = getInput, envSource = process.env) {
 
   if ((mode || 'native') === 'sidecar') {
     env.PSE_IMAGE_TAG = pick(inputReader('pse_image_tag'), 'latest');
+  }
+
+  const classification = pick(inputReader('classification'), envSource.IR_CLASSIFICATION_MODE);
+  if (classification) {
+    const normalized = classification.toLowerCase();
+    if (!CLASSIFICATION_MODES.includes(normalized)) {
+      throw new Error(`Invalid classification "${classification}". Use one of: ${CLASSIFICATION_MODES.join(', ')}.`);
+    }
+    env.IR_CLASSIFICATION_MODE = normalized;
   }
 
   const debug = pick(inputReader('debug'));
@@ -445,7 +459,7 @@ async function run({
     exportVariable('IR_TOKEN', env.IR_TOKEN);
     info('Secure sign-in succeeded.');
   } else {
-    info(debugEnabled, 'Using provided API token.');
+    debug(debugEnabled, 'Using provided API token.');
   }
 
   console.log(`Running PSE setup in ${env.MODE || 'native'} mode...`);
