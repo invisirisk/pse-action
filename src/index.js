@@ -5,7 +5,7 @@ const { buildEnv, exportVariable, getInput, handleDeprecatedInputs, maskSecret, 
 
 const DEFAULT_OIDC_AUDIENCE = 'invisirisk-oidc-validator';
 
-const CLASSIFICATION_MODES = ['native', 'external', 'off'];
+const CLASSIFICATION_MODES = ['native', 'off'];
 
 function info(message) {
   console.log(`[BAF] ${message}`);

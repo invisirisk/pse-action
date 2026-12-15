@@ -189,18 +189,18 @@ test('runBootstrap forwards classification mode only when set', () => {
 
 test('buildRuntimeEnv prefers the classification input over the environment', () => {
   const inputs = { api_url: 'https://ir.example', app_token: 'token', classification: ' OFF ' };
-  const env = buildRuntimeEnv((name) => inputs[name] || '', { IR_CLASSIFICATION_MODE: 'external' });
+  const env = buildRuntimeEnv((name) => inputs[name] || '', { IR_CLASSIFICATION_MODE: 'native' });
   assert.equal(env.IR_CLASSIFICATION_MODE, 'off');
 
-  const fromEnv = buildRuntimeEnv((name) => (name === 'api_url' ? 'https://ir.example' : ''), { IR_CLASSIFICATION_MODE: 'external' });
-  assert.equal(fromEnv.IR_CLASSIFICATION_MODE, 'external');
+  const fromEnv = buildRuntimeEnv((name) => (name === 'api_url' ? 'https://ir.example' : ''), { IR_CLASSIFICATION_MODE: 'off' });
+  assert.equal(fromEnv.IR_CLASSIFICATION_MODE, 'off');
 });
 
 test('buildRuntimeEnv rejects an unknown classification mode', () => {
-  const inputs = { api_url: 'https://ir.example', classification: 'disabled' };
+  const inputs = { api_url: 'https://ir.example', classification: 'external' };
   assert.throws(
     () => buildRuntimeEnv((name) => inputs[name] || '', {}),
-    /Invalid classification "disabled"\. Use one of: native, external, off\./,
+    /Invalid classification "external"\. Use one of: native, off\./,
   );
 });
 
