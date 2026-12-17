@@ -1,5 +1,8 @@
 const { execFileSync } = require('child_process');
 const { createHash } = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { getRequestErrorMessage, OIDC_MESSAGES } = require('./messages');
 const { buildEnv, exportVariable, getInput, handleDeprecatedInputs, maskSecret, pick, saveState } = require('./utils');
 
@@ -385,6 +388,17 @@ exit ${PASS_THROUGH_EXIT_CODE}
   return true;
 }
 
+function exportPassThroughEnv(tmpdir = os.tmpdir()) {
+  exportVariable('PSE_PROXY_IP', '');
+  const placeholder = path.join(tmpdir, 'pse-pass-through-ca.pem');
+  try {
+    fs.writeFileSync(placeholder, '');
+  } catch {
+    return;
+  }
+  exportVariable('PSE_CA_CERT_PATH', placeholder);
+}
+
 function buildRuntimeEnv(inputReader = getInput, envSource = process.env) {
   const env = buildEnv({
     IR_URL: inputReader('api_url'),
@@ -494,6 +508,8 @@ async function run({
   console.log(`Running PSE setup in ${env.MODE || 'native'} mode...`);
   if (runBootstrap(env, execFile)) {
     saveState('pse_setup_completed', 'true');
+  } else {
+    exportPassThroughEnv();
   }
 }
 
@@ -512,6 +528,7 @@ if (require.main === module) {
 
 module.exports = {
   buildRuntimeEnv,
+  exportPassThroughEnv,
   buildOidcExchangeUrl,
   exchangeOidcForToken,
   extractTokenFromExchangeResponse,
