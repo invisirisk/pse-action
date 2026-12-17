@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { runBootstrap } = require('./index');
 
 for (const scenario of [
@@ -86,4 +86,39 @@ test('runBootstrap reports pass-through without throwing and other failures as e
   assert.equal(runBootstrap({ ...env }, () => {}), true);
   assert.equal(runBootstrap({ ...env }, failWith(44)), false);
   assert.throws(() => runBootstrap({ ...env }, failWith(1)), /PSE bootstrap failed/);
+});
+
+test('runBootstrap keeps the pass-through exit code when the login shell runs a failing bash_logout', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pse-login-shell-'));
+  try {
+    const home = path.join(directory, 'home');
+    fs.mkdirSync(home);
+    fs.writeFileSync(path.join(home, '.bash_logout'), 'false\n');
+    fs.writeFileSync(path.join(directory, 'curl'), `#!/bin/bash
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == -o ]]; then output="$2"; shift; fi
+  shift
+done
+printf '%s' "$RESPONSE_BODY" > "$output"
+printf '%s' "$RESPONSE_STATUS"
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(directory, 'pse-data-collector'), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
+    const environment = (status, body) => ({
+      PATH: `${directory}:/usr/bin:/bin`,
+      HOME: home,
+      SHLVL: '0',
+      IR_URL: 'https://example.invalid',
+      IR_TOKEN: 'fixture',
+      RESPONSE_STATUS: status,
+      RESPONSE_BODY: body,
+    });
+    const quiet = (file, args, options) => execFileSync(file, args, { ...options, stdio: 'ignore' });
+
+    assert.equal(runBootstrap(environment('401', '{"message":"Unauthorized"}'), quiet), false);
+    assert.equal(runBootstrap(environment('403', '{"detail":"Upgrade your plan."}'), quiet), false);
+    assert.equal(runBootstrap(environment('200', 'exit 0'), quiet), true);
+    assert.throws(() => runBootstrap(environment('200', 'exit 42'), quiet), /PSE bootstrap failed/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });

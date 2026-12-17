@@ -339,37 +339,36 @@ function runBootstrap(env, execFile = execFileSync) {
 set -euo pipefail
 bootstrap_file=$(mktemp)
 trap 'rm -f "$bootstrap_file"' EXIT
-pass_through() {
+pass_through_banner() {
   local rule="======================================================================"
   local annotation=$1
   printf '%s\\n' "$rule" "WARNING: BAF PASS-THROUGH MODE ACTIVATED" "$rule" "Reason: $1" "Security inspection: DISABLED" "Policy enforcement: DISABLED" "Build execution: CONTINUES WITHOUT PROTECTION" "$rule"
   annotation=\${annotation//'%'/'%25'}
   echo "::warning title=BAF pass-through mode activated::$annotation"
-  exit ${PASS_THROUGH_EXIT_CODE}
 }
 if ! http_status=$(curl -sS -o "$bootstrap_file" -w "%{http_code}" -H "x-api-key: $IR_TOKEN" "$BOOTSTRAP_URL"); then
-  pass_through "Unable to reach InvisiRisk"
+  reason="Unable to reach InvisiRisk"
+elif [[ "$http_status" == 2?? ]]; then
+  bash "$bootstrap_file" || { status=$?; set +e; exit "$status"; }
+  set +e
+  command -v pse-data-collector >/dev/null 2>&1 || exit ${PASS_THROUGH_EXIT_CODE}
+  exit 0
+elif [ "$http_status" = "401" ]; then
+  reason="Unauthorized request"
+else
+  reason=$(tr -d '\\n' < "$bootstrap_file" | sed -nE 's/.*"(detail|message|error)"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\2/p')
+  if [ -z "$reason" ]; then
+    case "$http_status" in
+      403) reason="Access denied" ;;
+      404) reason="Service not found" ;;
+      4??) reason="Request rejected" ;;
+      *) reason="Service temporarily unavailable" ;;
+    esac
+  fi
 fi
-case "$http_status" in
-  2??)
-    bash "$bootstrap_file"
-    command -v pse-data-collector >/dev/null 2>&1 || exit ${PASS_THROUGH_EXIT_CODE}
-    exit 0
-    ;;
-  401)
-    pass_through "Unauthorized request"
-    ;;
-esac
-message=$(tr -d '\\n' < "$bootstrap_file" | sed -nE 's/.*"(detail|message|error)"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\2/p')
-if [ -z "$message" ]; then
-  case "$http_status" in
-    403) message="Access denied" ;;
-    404) message="Service not found" ;;
-    4??) message="Request rejected" ;;
-    *) message="Service temporarily unavailable" ;;
-  esac
-fi
-pass_through "$message"
+pass_through_banner "$reason"
+set +e
+exit ${PASS_THROUGH_EXIT_CODE}
 `;
 
   try {
