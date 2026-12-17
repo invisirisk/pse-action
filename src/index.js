@@ -506,6 +506,7 @@ async function run({
   }
 
   console.log(`Running PSE setup in ${env.MODE || 'native'} mode...`);
+  saveState('pse_setup_started', 'true');
   if (runBootstrap(env, execFile)) {
     saveState('pse_setup_completed', 'true');
   } else {

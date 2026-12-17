@@ -635,13 +635,14 @@ test('run records setup completion only when bootstrap did not pass through', as
       throw error;
     });
     const placeholder = path.join(directory, 'pse-pass-through-ca.pem');
-    assert.equal(fs.readFileSync(stateFile, 'utf8'), '');
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), `pse_setup_started=true${os.EOL}`);
     assert.equal(fs.readFileSync(envFile, 'utf8'), `PSE_PROXY_IP=${os.EOL}PSE_CA_CERT_PATH=${placeholder}${os.EOL}`);
     assert.equal(fs.statSync(placeholder).size, 0);
 
+    fs.writeFileSync(stateFile, '');
     fs.writeFileSync(envFile, '');
     await runWith(() => {});
-    assert.match(fs.readFileSync(stateFile, 'utf8'), /^pse_setup_completed=true$/m);
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), `pse_setup_started=true${os.EOL}pse_setup_completed=true${os.EOL}`);
     assert.equal(fs.readFileSync(envFile, 'utf8'), '');
   } finally {
     for (const [name, value] of Object.entries(saved)) {

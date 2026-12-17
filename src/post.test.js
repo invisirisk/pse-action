@@ -157,3 +157,46 @@ test('main does not replay the cleanup transcript after a collector failure', ()
   assert.equal(stdout, '::error title=Policy Violation::blocked by policy\n');
   assert.equal(stderr, 'collector failure details\n');
 });
+
+test('main runs a non-failing cleanup after an incomplete setup', () => {
+  const states = { pse_setup_started: 'true' };
+  let stderr = '';
+  let exitCode = null;
+  let calls = 0;
+
+  main(
+    () => {
+      calls += 1;
+      return { status: 43 };
+    },
+    (code) => {
+      exitCode = code;
+    },
+    { write: () => {} },
+    { write: (chunk) => { stderr += chunk; } },
+    (name) => states[name] || '',
+  );
+
+  assert.equal(calls, 1);
+  assert.equal(exitCode, null);
+  assert.equal(stderr, 'PSE cleanup after an incomplete setup exited with status 43; continuing.\n');
+});
+
+test('main ignores a missing collector after an incomplete setup', () => {
+  const states = { pse_setup_started: 'true' };
+  let stderr = '';
+  let exitCode = null;
+
+  main(
+    () => ({ status: null, error: new Error('spawn pse-data-collector ENOENT') }),
+    (code) => {
+      exitCode = code;
+    },
+    { write: () => {} },
+    { write: (chunk) => { stderr += chunk; } },
+    (name) => states[name] || '',
+  );
+
+  assert.equal(exitCode, null);
+  assert.equal(stderr, '');
+});
