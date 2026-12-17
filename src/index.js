@@ -7,6 +7,8 @@ const DEFAULT_OIDC_AUDIENCE = 'invisirisk-oidc-validator';
 
 const CLASSIFICATION_MODES = ['native', 'off'];
 
+const PASS_THROUGH_EXIT_CODE = 44;
+
 function info(message) {
   console.log(`[BAF] ${message}`);
 }
@@ -335,15 +337,39 @@ function runBootstrap(env, execFile = execFileSync) {
 
   const bootstrapCommand = `
 set -euo pipefail
-if ! curl -sSf -H "x-api-key: $IR_TOKEN" "$BOOTSTRAP_URL" | bash; then
-  http_status=$(curl -sS -o /dev/null -w "%{http_code}" -H "x-api-key: $IR_TOKEN" "$BOOTSTRAP_URL" || true)
-  if [ "$http_status" = "401" ]; then
-    echo "::error title=PSE bootstrap unauthorized::Unauthorized request from InvisiRisk bootstrap API. Verify the authentication token is valid for $IR_URL."
-  elif [ "$http_status" = "403" ]; then
-    echo "::error title=PSE bootstrap forbidden::Forbidden request from InvisiRisk bootstrap API. Verify the authentication token is authorized for $IR_URL and has access to the target project."
-  fi
-  exit 1
+bootstrap_file=$(mktemp)
+trap 'rm -f "$bootstrap_file"' EXIT
+pass_through() {
+  local rule="======================================================================"
+  local annotation=$1
+  printf '%s\\n' "$rule" "WARNING: BAF PASS-THROUGH MODE ACTIVATED" "$rule" "Reason: $1" "Security inspection: DISABLED" "Policy enforcement: DISABLED" "Build execution: CONTINUES WITHOUT PROTECTION" "$rule"
+  annotation=\${annotation//'%'/'%25'}
+  echo "::warning title=BAF pass-through mode activated::$annotation"
+  exit ${PASS_THROUGH_EXIT_CODE}
+}
+if ! http_status=$(curl -sS -o "$bootstrap_file" -w "%{http_code}" -H "x-api-key: $IR_TOKEN" "$BOOTSTRAP_URL"); then
+  pass_through "Unable to reach InvisiRisk"
 fi
+case "$http_status" in
+  2??)
+    bash "$bootstrap_file"
+    command -v pse-data-collector >/dev/null 2>&1 || exit ${PASS_THROUGH_EXIT_CODE}
+    exit 0
+    ;;
+  401)
+    pass_through "Unauthorized request"
+    ;;
+esac
+message=$(tr -d '\\n' < "$bootstrap_file" | sed -nE 's/.*"(detail|message|error)"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\2/p')
+if [ -z "$message" ]; then
+  case "$http_status" in
+    403) message="Access denied" ;;
+    404) message="Service not found" ;;
+    4??) message="Request rejected" ;;
+    *) message="Service temporarily unavailable" ;;
+  esac
+fi
+pass_through "$message"
 `;
 
   try {
@@ -352,8 +378,12 @@ fi
       env,
     });
   } catch (error) {
+    if (error && error.status === PASS_THROUGH_EXIT_CODE) {
+      return false;
+    }
     throw new Error('PSE bootstrap failed. See the annotated error above for details.');
   }
+  return true;
 }
 
 function buildRuntimeEnv(inputReader = getInput, envSource = process.env) {
@@ -463,8 +493,9 @@ async function run({
   }
 
   console.log(`Running PSE setup in ${env.MODE || 'native'} mode...`);
-  runBootstrap(env, execFile);
-  saveState('pse_setup_completed', 'true');
+  if (runBootstrap(env, execFile)) {
+    saveState('pse_setup_completed', 'true');
+  }
 }
 
 if (require.main === module) {

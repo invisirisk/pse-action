@@ -227,9 +227,8 @@ test('run passes pse_image_tag through to bootstrap environment', async () => {
 
   assert.equal(execCall[0], 'bash');
   assert.equal(execCall[1][0], '-lc');
-  assert.match(execCall[1][1], /if ! curl -sSf -H "x-api-key: \$IR_TOKEN" "\$BOOTSTRAP_URL" \| bash; then/);
-  assert.match(execCall[1][1], /http_status=\$\(curl -sS -o \/dev\/null -w "%\{http_code\}" -H "x-api-key: \$IR_TOKEN" "\$BOOTSTRAP_URL" \|\| true\)/);
-  assert.match(execCall[1][1], /::error title=PSE bootstrap forbidden::Forbidden request from InvisiRisk bootstrap API\./);
+  assert.match(execCall[1][1], /http_status=\$\(curl -sS -o "\$bootstrap_file" -w "%\{http_code\}" -H "x-api-key: \$IR_TOKEN" "\$BOOTSTRAP_URL"\)/);
+  assert.match(execCall[1][1], /WARNING: BAF PASS-THROUGH MODE ACTIVATED/);
   assert.equal(execCall[2].env.PSE_IMAGE_TAG, 'release-2026-05');
   assert.equal(execCall[2].env.GITHUB_TOKEN, 'default-gh-token');
   assert.match(execCall[2].env.BOOTSTRAP_URL, /mode=sidecar/);
@@ -615,4 +614,32 @@ test('run derives both job values from GITHUB_JOB without explicit inputs', () =
 
   assert.equal(execCall[2].env.PSE_JOB_LABEL, 'build');
   assert.equal(execCall[2].env.PSE_JOB_IDENTIFIER, 'build');
+});
+
+test('run records setup completion only when bootstrap did not pass through', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pse-state-'));
+  const stateFile = path.join(directory, 'state');
+  const originalState = process.env.GITHUB_STATE;
+  process.env.GITHUB_STATE = stateFile;
+  const inputs = { api_url: 'https://ir.example', app_token: 'token' };
+  const runWith = (execFile) => run({ execFile, inputReader: (name) => inputs[name] || '', envSource: {} });
+  try {
+    fs.writeFileSync(stateFile, '');
+    await runWith(() => {
+      const error = new Error('pass-through');
+      error.status = 44;
+      throw error;
+    });
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), '');
+
+    await runWith(() => {});
+    assert.match(fs.readFileSync(stateFile, 'utf8'), /^pse_setup_completed=true$/m);
+  } finally {
+    if (originalState === undefined) {
+      delete process.env.GITHUB_STATE;
+    } else {
+      process.env.GITHUB_STATE = originalState;
+    }
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
