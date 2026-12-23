@@ -150,6 +150,29 @@ test('buildRuntimeEnv rejects an unknown classification mode', () => {
   );
 });
 
+test('buildRuntimeEnv passes legacy_shared_ca only when true', () => {
+  const base = { api_url: 'https://ir.example', app_token: 'token' };
+  const on = buildRuntimeEnv((name) => ({ ...base, legacy_shared_ca: ' TRUE ' })[name] || '', {});
+  assert.equal(on.PSE_LEGACY_SHARED_CA, 'true');
+
+  const off = buildRuntimeEnv((name) => ({ ...base, legacy_shared_ca: 'false' })[name] || '', {});
+  assert.equal(off.PSE_LEGACY_SHARED_CA, undefined);
+
+  const unset = buildRuntimeEnv((name) => base[name] || '', {});
+  assert.equal(unset.PSE_LEGACY_SHARED_CA, undefined);
+
+  const fromEnv = buildRuntimeEnv((name) => base[name] || '', { PSE_LEGACY_SHARED_CA: 'true' });
+  assert.equal(fromEnv.PSE_LEGACY_SHARED_CA, 'true');
+});
+
+test('buildRuntimeEnv rejects an invalid legacy_shared_ca value', () => {
+  const inputs = { api_url: 'https://ir.example', legacy_shared_ca: 'yes' };
+  assert.throws(
+    () => buildRuntimeEnv((name) => inputs[name] || '', {}),
+    /Invalid legacy_shared_ca "yes"\. Use true or false\./,
+  );
+});
+
 test('run passes pse_image_tag through to the collector environment', async () => {
   const inputs = {
     api_url: 'https://ir.example',

@@ -39,6 +39,10 @@ inputs:
     description: 'Request classification mode for PSE: "native" (default) runs the ML models locally, "off" disables classification.'
     required: false
     default: ''
+  legacy_shared_ca:
+    description: 'Deprecated, temporary. "true" makes PSE use the previous shared CA certificate instead of a CA generated for this job. Only for environments that have that certificate installed in advance. Will be removed after a deprecation period.'
+    required: false
+    default: 'false'
   pse_image_tag:
     description: 'Sidecar mode only: tag for the fixed invisirisk/pse-proxy image. Defaults to latest.'
     required: false

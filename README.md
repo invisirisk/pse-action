@@ -27,6 +27,8 @@ Blocking InvisiRisk policy violations and /end finalization failures now fail th
 
 Use the `classification` action input to choose request classification: `native` (default) or `off`. The `IR_CLASSIFICATION_MODE` environment variable works too; the input wins when both are set.
 
+PSE uses a certificate authority generated for each job, so nothing needs to be installed in advance. If your environment has the previous shared PSE certificate installed ahead of time (for example baked into a base image), set `legacy_shared_ca: 'true'` to keep using it. This option is deprecated and will be removed after a deprecation period.
+
 For sidecar mode, use the `pse_image_tag` action input to override the tag for the fixed `invisirisk/pse-proxy` image. If you do not set it, the action passes `latest` by default.
 
 
