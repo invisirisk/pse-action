@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   COLLECTOR_PIN,
-  failureReason,
+  responseDetail,
   runBootstrap,
   validatePin,
 } = require('./collector');
@@ -24,7 +24,6 @@ const PIN = {
   },
 };
 const DOWNLOAD_URL = 'https://downloads.example/pse-data-collector-linux-amd64-1.4.2?sig=abc';
-const BANNER_RULE = '======================================================================';
 
 function jsonResponse(status, body) {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
@@ -52,7 +51,6 @@ function setup(t, { fetchResponses, execFile, env = {}, uid = 1000, pin = PIN } 
   fs.mkdirSync(tmpdir);
   const fetchCalls = [];
   const execCalls = [];
-  const stderr = [];
   const runtimeEnv = {
     IR_URL: 'https://ir.example',
     IR_TOKEN: 'runtime-token',
@@ -70,7 +68,6 @@ function setup(t, { fetchResponses, execFile, env = {}, uid = 1000, pin = PIN } 
     arch: 'x64',
     getuid: () => uid,
     tmpdir,
-    writeErr: (line) => stderr.push(line),
     fetchImpl: async (url, init) => {
       fetchCalls.push({ url, init });
       const next = responses.shift();
@@ -86,7 +83,7 @@ function setup(t, { fetchResponses, execFile, env = {}, uid = 1000, pin = PIN } 
       }
     },
   };
-  return { dir, tmpdir, fetchCalls, execCalls, stderr, env: runtimeEnv, options };
+  return { dir, tmpdir, fetchCalls, execCalls, env: runtimeEnv, options };
 }
 
 function writesEnvFile(command, args, opts, env) {
@@ -122,36 +119,6 @@ test('validatePin rejects a pin with a missing or malformed platform digest', ()
   assert.deepEqual(validatePin(PIN), PIN);
 });
 
-for (const { name, response, reason } of [
-  { name: '404 with detail', response: jsonResponse(404, { detail: 'Collector 100% missing' }), reason: 'Collector 100% missing' },
-  { name: '422', response: jsonResponse(422, ''), reason: 'Request rejected' },
-  { name: '404', response: jsonResponse(404, 'not json'), reason: 'Service not found' },
-  { name: '500', response: jsonResponse(500, { error: 'Failed to generate download link' }), reason: 'Failed to generate download link' },
-  { name: '503', response: jsonResponse(503, ''), reason: 'Service temporarily unavailable' },
-]) {
-  test(`runBootstrap passes through on download API ${name}`, async (t) => {
-    const ctx = setup(t, { fetchResponses: [response] });
-
-    const result = await runBootstrap(ctx.env, ctx.options);
-
-    assert.deepEqual(result, { passThrough: true });
-    assert.deepEqual(ctx.stderr, [
-      BANNER_RULE,
-      'WARNING: BAF PASS-THROUGH MODE ACTIVATED',
-      BANNER_RULE,
-      `Reason: ${reason}`,
-      'Security inspection: DISABLED',
-      'Policy enforcement: DISABLED',
-      'Build execution: CONTINUES WITHOUT PROTECTION',
-      BANNER_RULE,
-      `::warning title=BAF pass-through mode activated::${reason.replace(/%/g, '%25')}`,
-    ]);
-    assert.equal(fs.readFileSync(ctx.env.IR_ENV_FILE, 'utf8'), 'export PSE_PROXY_IP=""\n');
-    assert.equal(ctx.fetchCalls.length, 1);
-    assert.equal(ctx.execCalls.length, 0);
-  });
-}
-
 for (const { name, response, annotation } of [
   {
     name: '401',
@@ -162,6 +129,31 @@ for (const { name, response, annotation } of [
     name: '403',
     response: jsonResponse(403, { detail: 'Project inactive' }),
     annotation: '::error title=PSE bootstrap forbidden::Forbidden request from InvisiRisk bootstrap API. Verify the authentication token is authorized for https://ir.example and has access to the target project.',
+  },
+  {
+    name: '404 with detail',
+    response: jsonResponse(404, { detail: 'Collector 100% missing' }),
+    annotation: '::error title=PSE collector download failed::InvisiRisk download API returned HTTP status 404: Collector 100%25 missing.',
+  },
+  {
+    name: '429',
+    response: jsonResponse(429, ''),
+    annotation: '::error title=PSE collector download failed::InvisiRisk download API returned HTTP status 429.',
+  },
+  {
+    name: '500',
+    response: jsonResponse(500, { error: 'Failed to generate download link' }),
+    annotation: '::error title=PSE collector download failed::InvisiRisk download API returned HTTP status 500: Failed to generate download link.',
+  },
+  {
+    name: '503',
+    response: jsonResponse(503, 'not json'),
+    annotation: '::error title=PSE collector download failed::InvisiRisk download API returned HTTP status 503.',
+  },
+  {
+    name: '302',
+    response: jsonResponse(302, ''),
+    annotation: '::error title=PSE collector download failed::InvisiRisk download API returned HTTP status 302.',
   },
   {
     name: 'network error',
@@ -178,26 +170,16 @@ for (const { name, response, annotation } of [
     );
 
     assert.deepEqual(console.log.mock.calls.map((call) => call.arguments[0]).filter((line) => line.startsWith('::')), [annotation]);
-    assert.deepEqual(ctx.stderr, []);
     assert.equal(fs.existsSync(ctx.env.IR_ENV_FILE), false);
     assert.equal(ctx.fetchCalls.length, 1);
     assert.equal(ctx.execCalls.length, 0);
   });
 }
 
-test('runBootstrap pass-through appends to an existing env file', async (t) => {
-  const ctx = setup(t, { fetchResponses: [jsonResponse(502, '')] });
-  fs.writeFileSync(ctx.env.IR_ENV_FILE, 'export EXISTING="1"\n');
-
-  await runBootstrap(ctx.env, ctx.options);
-
-  assert.equal(fs.readFileSync(ctx.env.IR_ENV_FILE, 'utf8'), 'export EXISTING="1"\nexport PSE_PROXY_IP=""\n');
-});
-
 test('runBootstrap requests the pinned version with the runtime token', async (t) => {
   const ctx = setup(t, { fetchResponses: [jsonResponse(404, '')] });
 
-  await runBootstrap(ctx.env, ctx.options);
+  await assert.rejects(runBootstrap(ctx.env, ctx.options));
 
   const url = new URL(ctx.fetchCalls[0].url);
   assert.equal(`${url.origin}${url.pathname}`, 'https://ir.example/ingestionapi/v1/pse-data-collector/download');
@@ -268,9 +250,8 @@ test('runBootstrap installs the verified binary with sudo and runs the collector
     },
   });
 
-  const result = await runBootstrap(ctx.env, ctx.options);
+  await runBootstrap(ctx.env, ctx.options);
 
-  assert.deepEqual(result, { passThrough: false });
   const installedPath = path.join(ctx.env.INSTALL_DIR, 'pse-data-collector');
   assert.equal(ctx.execCalls.length, 2);
   assert.equal(ctx.execCalls[0].command, 'sudo');
@@ -293,7 +274,6 @@ test('runBootstrap installs the verified binary with sudo and runs the collector
   assert.equal(runCall.opts.env.IR_TOKEN, 'runtime-token');
   assert.equal(runCall.opts.env.IR_ENV_FILE, ctx.env.IR_ENV_FILE);
   assert.deepEqual(fs.readdirSync(ctx.tmpdir), []);
-  assert.deepEqual(ctx.stderr, []);
 });
 
 test('runBootstrap installs without sudo as root and forwards sidecar mode and classification', async (t) => {
@@ -316,11 +296,6 @@ test('runBootstrap installs without sudo as root and forwards sidecar mode and c
 test('runBootstrap fails when the collector does not create the persisted env file', async (t) => {
   const ctx = setup(t, {
     fetchResponses: [jsonResponse(200, { download_url: DOWNLOAD_URL }), binaryResponse(200, BINARY)],
-    execFile: (command, args) => {
-      if (args[0] === 'run') {
-        throw Object.assign(new Error('exit 1'), { status: 1 });
-      }
-    },
   });
 
   await assert.rejects(
@@ -329,7 +304,7 @@ test('runBootstrap fails when the collector does not create the persisted env fi
   );
 });
 
-test('runBootstrap keeps the persisted env file as the setup outcome when the collector exits non-zero', async (t) => {
+test('runBootstrap fails when the collector exits non-zero even if it wrote the env file', async (t) => {
   const ctx = setup(t, {
     fetchResponses: [jsonResponse(200, { download_url: DOWNLOAD_URL }), binaryResponse(200, BINARY)],
     execFile: (command, args, opts, env) => {
@@ -340,7 +315,7 @@ test('runBootstrap keeps the persisted env file as the setup outcome when the co
     },
   });
 
-  assert.deepEqual(await runBootstrap(ctx.env, ctx.options), { passThrough: false });
+  await assert.rejects(runBootstrap(ctx.env, ctx.options), /pse-data-collector run exited with status 2\./);
 });
 
 test('runBootstrap fails when installing the binary fails', async (t) => {
@@ -358,9 +333,21 @@ test('runBootstrap fails when installing the binary fails', async (t) => {
   assert.deepEqual(fs.readdirSync(ctx.tmpdir), []);
 });
 
-test('failureReason prefers the last detail, message or error field in the body', () => {
-  assert.equal(failureReason(422, '{"message":"first",\n"detail":"second"}'), 'second');
-  assert.equal(failureReason(429, ''), 'Request rejected');
-  assert.equal(failureReason(302, ''), 'Service temporarily unavailable');
-  assert.equal(failureReason(401, '{"detail":"ignored"}'), 'Unauthorized request');
+test('responseDetail returns the last detail, message or error field in the body', () => {
+  assert.equal(responseDetail('{"message":"first",\n"detail":"second"}'), 'second');
+  assert.equal(responseDetail('{"detail":""}'), '');
+  assert.equal(responseDetail('not json'), '');
 });
+
+for (const downloadUrl of ['http://downloads.example/pse-data-collector', 'file:///etc/passwd', 'not a url']) {
+  test(`runBootstrap rejects a non-https download URL (${downloadUrl})`, async (t) => {
+    const ctx = setup(t, { fetchResponses: [jsonResponse(200, { download_url: downloadUrl })] });
+
+    await assert.rejects(
+      runBootstrap(ctx.env, ctx.options),
+      /Refusing to download pse-data-collector: the download URL must use https\./,
+    );
+    assert.equal(ctx.fetchCalls.length, 1);
+    assert.equal(ctx.execCalls.length, 0);
+  });
+}

@@ -67,55 +67,24 @@ function bootstrapMode(mode) {
   return !mode || mode === 'docker-intercept' ? 'native' : mode;
 }
 
-function failureReason(status, body = '') {
-  if (status === 401) {
-    return 'Unauthorized request';
-  }
-  if (status === 0) {
-    return 'Unable to reach InvisiRisk';
-  }
+function responseDetail(body = '') {
   const match = String(body).replace(/\n/g, '').match(/^[\s\S]*"(detail|message|error)"\s*:\s*"([^"]*)"/);
-  if (match && match[2]) {
-    return match[2];
-  }
-  if (status === 403) {
-    return 'Access denied';
-  }
-  if (status === 404) {
-    return 'Service not found';
-  }
-  if (status >= 400 && status < 500) {
-    return 'Request rejected';
-  }
-  return 'Service temporarily unavailable';
+  return match && match[2] ? match[2] : '';
+}
+
+function escapeAnnotation(value) {
+  return String(value)
+    .replace(/%/g, '%25')
+    .replace(/\r/g, '%0D')
+    .replace(/\n/g, '%0A');
 }
 
 function envFilePath(env) {
   return env.IR_ENV_FILE || DEFAULT_ENV_FILE;
 }
 
-function passThrough(reason, env, writeErr = (line) => process.stderr.write(`${line}\n`)) {
-  const rule = '======================================================================';
-  for (const line of [
-    rule,
-    'WARNING: BAF PASS-THROUGH MODE ACTIVATED',
-    rule,
-    `Reason: ${reason}`,
-    'Security inspection: DISABLED',
-    'Policy enforcement: DISABLED',
-    'Build execution: CONTINUES WITHOUT PROTECTION',
-    rule,
-  ]) {
-    writeErr(line);
-  }
-  if (env.GITHUB_ACTIONS === 'true') {
-    writeErr(`::warning title=BAF pass-through mode activated::${reason.replace(/%/g, '%25')}`);
-  }
-  fs.appendFileSync(envFilePath(env), 'export PSE_PROXY_IP=""\n');
-}
-
 function setupError(title, message) {
-  console.log(`::error title=${title}::${message}`);
+  console.log(`::error title=${title}::${escapeAnnotation(message)}`);
   return new Error('PSE bootstrap failed. See the annotated error above for details.');
 }
 
@@ -145,15 +114,12 @@ function collectorEnv(env, mode, runner) {
 /**
  * Installs the pinned pse-data-collector and runs `pse-data-collector run`.
  *
- * The download API request is the action's first call to InvisiRisk during
- * setup, so its failures map to the outcomes setup had before S-1:
- * - 401, 403 and transport errors (InvisiRisk unreachable): setup fails, with
- *   the same error annotations as before for 401 and 403.
- * - any other non-2xx status (for example 404 or 5xx): pass-through. The build
- *   continues unprotected (banner, warning and `export PSE_PROXY_IP=""` in the
- *   persisted env file).
- * Other hard failures: an unset pin, an unsupported architecture, a malformed
- * API response, a failed binary download, a SHA-256 mismatch or a failed install.
+ * Any failure fails setup: an unset pin, an unsupported architecture, an
+ * unreachable InvisiRisk, a non-2xx download API status (401 and 403 keep their
+ * specific error annotations), a malformed response, a non-https download URL,
+ * a failed binary download, a SHA-256 mismatch, a failed install, a non-zero
+ * exit from `pse-data-collector run` or a missing persisted env file.
+ * Pass-through, when it applies, is decided by the collector itself.
  */
 async function runBootstrap(env, {
   execFile = execFileSync,
@@ -163,7 +129,6 @@ async function runBootstrap(env, {
   arch = process.arch,
   getuid = () => (typeof process.getuid === 'function' ? process.getuid() : -1),
   tmpdir = os.tmpdir(),
-  writeErr,
 } = {}) {
   const pinned = validatePin(pin);
   const mode = bootstrapMode(env.MODE);
@@ -201,8 +166,11 @@ async function runBootstrap(env, {
     );
   }
   if (response.status < 200 || response.status >= 300) {
-    passThrough(failureReason(response.status, responseText), env, writeErr);
-    return { passThrough: true };
+    const detail = responseDetail(responseText);
+    throw setupError(
+      'PSE collector download failed',
+      `InvisiRisk download API returned HTTP status ${response.status}${detail ? `: ${detail}` : ''}.`,
+    );
   }
 
   let downloadUrl = '';
@@ -214,6 +182,15 @@ async function runBootstrap(env, {
   }
   if (!downloadUrl) {
     throw new Error(`Failed to get download URL. Response: ${responseText}`);
+  }
+  let downloadProtocol = '';
+  try {
+    downloadProtocol = new URL(downloadUrl).protocol;
+  } catch {
+    downloadProtocol = '';
+  }
+  if (downloadProtocol !== 'https:') {
+    throw new Error(`Refusing to download ${BINARY_NAME}: the download URL must use https.`);
   }
 
   const platformKey = `${target.os}-${target.arch}`;
@@ -272,15 +249,16 @@ async function runBootstrap(env, {
       { stdio: 'inherit', env: collectorEnv(env, mode, runner) },
     );
   } catch (error) {
-    // As before, the outcome of setup follows the persisted env file below.
-    console.error(`[pse][ERROR] ${BINARY_NAME} run exited with status ${error.status ?? 'unknown'}`);
+    const outcome = typeof error.status === 'number'
+      ? `exited with status ${error.status}`
+      : `failed: ${error.message}`;
+    throw new Error(`${BINARY_NAME} run ${outcome}.`);
   }
 
   const envFile = envFilePath(env);
   if (!fs.existsSync(envFile)) {
     throw new Error(`Expected persisted env file at ${envFile}, but it was not created`);
   }
-  return { passThrough: false };
 }
 
 module.exports = {
@@ -289,8 +267,7 @@ module.exports = {
   bootstrapMode,
   collectorEnv,
   detectPlatform,
-  failureReason,
-  passThrough,
+  responseDetail,
   runBootstrap,
   validatePin,
 };
