@@ -428,8 +428,9 @@ async function run({
       fetchImpl,
       debugEnabled,
     });
-    maskSecret(env.IR_TOKEN);
+    // Exporting first rejects a token containing a line break before anything is logged.
     exportVariable('IR_TOKEN', env.IR_TOKEN);
+    maskSecret(env.IR_TOKEN);
     info('Secure sign-in succeeded.');
   } else {
     debug(debugEnabled, 'Using provided API token.');

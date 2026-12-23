@@ -35,6 +35,10 @@ function saveState(name, value) {
 }
 
 function exportVariable(name, value) {
+  // GITHUB_ENV is line-based: a line break would start a new entry.
+  if (/[\r\n]/.test(String(name)) || /[\r\n]/.test(String(value))) {
+    throw new Error(`Refusing to export ${JSON.stringify(String(name).split(/[\r\n]/)[0])}: the name or value contains a line break.`);
+  }
   process.env[name] = value;
   const envFile = process.env.GITHUB_ENV;
   if (envFile) {

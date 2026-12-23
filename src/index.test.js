@@ -563,3 +563,47 @@ test('buildRuntimeEnv rejects job values the setup API would reject', () => {
   assert.equal(ok.PSE_JOB_LABEL, 'Build — Linux 🐧');
   assert.equal(build({ job_label: '😀'.repeat(255) }).PSE_JOB_LABEL.length, 510);
 });
+
+test('run rejects an exchanged token containing a line break before logging or exporting it', async (t) => {
+  const githubEnvFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pse-action-')), 'env');
+  const originalGithubEnv = process.env.GITHUB_ENV;
+  process.env.GITHUB_ENV = githubEnvFile;
+  t.after(() => {
+    if (originalGithubEnv === undefined) {
+      delete process.env.GITHUB_ENV;
+    } else {
+      process.env.GITHUB_ENV = originalGithubEnv;
+    }
+  });
+  const logged = [];
+  t.mock.method(console, 'log', (message) => logged.push(String(message)));
+  let bootstrapped = false;
+
+  await assert.rejects(
+    run({
+      bootstrap: async () => {
+        bootstrapped = true;
+      },
+      inputReader: (name) => ({ api_url: 'https://ir.example', github_token: 'github-api-token' })[name] || '',
+      envSource: {
+        ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.actions.githubusercontent.com/id-token',
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'github-request-token',
+        GITHUB_REPOSITORY: 'invisirisk/pse-action',
+        GITHUB_RUN_ID: '987654',
+      },
+      fetchImpl: async (url) => {
+        if (url.includes('/actions/runs/')) {
+          return { ok: true, status: 200, json: async () => ({ workflow_id: 1, head_branch: 'main' }) };
+        }
+        if (url.includes('id-token')) {
+          return { ok: true, status: 200, json: async () => ({ value: 'oidc' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ api_key: 'runtime\nEXTRA=1' }) };
+      },
+    }),
+    /Refusing to export "IR_TOKEN": the name or value contains a line break\./,
+  );
+  assert.equal(bootstrapped, false);
+  assert.equal(fs.existsSync(githubEnvFile), false);
+  assert.equal(logged.some((line) => line.includes('EXTRA=1')), false);
+});
