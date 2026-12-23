@@ -123,13 +123,11 @@ test('validatePin rejects a pin with a missing or malformed platform digest', ()
 });
 
 for (const { name, response, reason } of [
-  { name: '401', response: jsonResponse(401, { message: 'Unauthorized' }), reason: 'Unauthorized request' },
-  { name: '403 without detail', response: jsonResponse(403, ''), reason: 'Access denied' },
-  { name: '403 with detail', response: jsonResponse(403, { detail: 'Project 100% inactive' }), reason: 'Project 100% inactive' },
+  { name: '404 with detail', response: jsonResponse(404, { detail: 'Collector 100% missing' }), reason: 'Collector 100% missing' },
+  { name: '422', response: jsonResponse(422, ''), reason: 'Request rejected' },
   { name: '404', response: jsonResponse(404, 'not json'), reason: 'Service not found' },
   { name: '500', response: jsonResponse(500, { error: 'Failed to generate download link' }), reason: 'Failed to generate download link' },
   { name: '503', response: jsonResponse(503, ''), reason: 'Service temporarily unavailable' },
-  { name: 'network error', response: new Error('getaddrinfo ENOTFOUND ir.example'), reason: 'Unable to reach InvisiRisk' },
 ]) {
   test(`runBootstrap passes through on download API ${name}`, async (t) => {
     const ctx = setup(t, { fetchResponses: [response] });
@@ -149,6 +147,39 @@ for (const { name, response, reason } of [
       `::warning title=BAF pass-through mode activated::${reason.replace(/%/g, '%25')}`,
     ]);
     assert.equal(fs.readFileSync(ctx.env.IR_ENV_FILE, 'utf8'), 'export PSE_PROXY_IP=""\n');
+    assert.equal(ctx.fetchCalls.length, 1);
+    assert.equal(ctx.execCalls.length, 0);
+  });
+}
+
+for (const { name, response, annotation } of [
+  {
+    name: '401',
+    response: jsonResponse(401, { message: 'Unauthorized' }),
+    annotation: '::error title=PSE bootstrap unauthorized::Unauthorized request from InvisiRisk bootstrap API. Verify the authentication token is valid for https://ir.example.',
+  },
+  {
+    name: '403',
+    response: jsonResponse(403, { detail: 'Project inactive' }),
+    annotation: '::error title=PSE bootstrap forbidden::Forbidden request from InvisiRisk bootstrap API. Verify the authentication token is authorized for https://ir.example and has access to the target project.',
+  },
+  {
+    name: 'network error',
+    response: new Error('getaddrinfo ENOTFOUND ir.example'),
+    annotation: '::error title=PSE bootstrap unreachable::Unable to reach InvisiRisk at https://ir.example: getaddrinfo ENOTFOUND ir.example',
+  },
+]) {
+  test(`runBootstrap fails setup on download API ${name}`, async (t) => {
+    const ctx = setup(t, { fetchResponses: [response] });
+
+    await assert.rejects(
+      runBootstrap(ctx.env, ctx.options),
+      /PSE bootstrap failed\. See the annotated error above for details\./,
+    );
+
+    assert.deepEqual(console.log.mock.calls.map((call) => call.arguments[0]).filter((line) => line.startsWith('::')), [annotation]);
+    assert.deepEqual(ctx.stderr, []);
+    assert.equal(fs.existsSync(ctx.env.IR_ENV_FILE), false);
     assert.equal(ctx.fetchCalls.length, 1);
     assert.equal(ctx.execCalls.length, 0);
   });

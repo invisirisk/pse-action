@@ -114,6 +114,11 @@ function passThrough(reason, env, writeErr = (line) => process.stderr.write(`${l
   fs.appendFileSync(envFilePath(env), 'export PSE_PROXY_IP=""\n');
 }
 
+function setupError(title, message) {
+  console.log(`::error title=${title}::${message}`);
+  return new Error('PSE bootstrap failed. See the annotated error above for details.');
+}
+
 async function readBodyText(response) {
   try {
     return await response.text();
@@ -140,11 +145,15 @@ function collectorEnv(env, mode, runner) {
 /**
  * Installs the pinned pse-data-collector and runs `pse-data-collector run`.
  *
- * Pass-through: when the InvisiRisk download API cannot be reached or answers
- * with a non-2xx status, the build continues unprotected (banner, warning and
- * `export PSE_PROXY_IP=""` in the persisted env file), as before.
- * Hard failures: an unset pin, an unsupported architecture, a malformed API
- * response, a failed binary download, a SHA-256 mismatch or a failed install.
+ * The download API request is the action's first call to InvisiRisk during
+ * setup, so its failures map to the outcomes setup had before S-1:
+ * - 401, 403 and transport errors (InvisiRisk unreachable): setup fails, with
+ *   the same error annotations as before for 401 and 403.
+ * - any other non-2xx status (for example 404 or 5xx): pass-through. The build
+ *   continues unprotected (banner, warning and `export PSE_PROXY_IP=""` in the
+ *   persisted env file).
+ * Other hard failures: an unset pin, an unsupported architecture, a malformed
+ * API response, a failed binary download, a SHA-256 mismatch or a failed install.
  */
 async function runBootstrap(env, {
   execFile = execFileSync,
@@ -172,11 +181,25 @@ async function runBootstrap(env, {
       headers: { 'x-api-key': env.IR_TOKEN },
       redirect: 'manual',
     });
-  } catch {
-    passThrough(failureReason(0), env, writeErr);
-    return { passThrough: true };
+  } catch (error) {
+    throw setupError(
+      'PSE bootstrap unreachable',
+      `Unable to reach InvisiRisk at ${env.IR_URL}: ${error.message}`,
+    );
   }
   const responseText = await readBodyText(response);
+  if (response.status === 401) {
+    throw setupError(
+      'PSE bootstrap unauthorized',
+      `Unauthorized request from InvisiRisk bootstrap API. Verify the authentication token is valid for ${env.IR_URL}.`,
+    );
+  }
+  if (response.status === 403) {
+    throw setupError(
+      'PSE bootstrap forbidden',
+      `Forbidden request from InvisiRisk bootstrap API. Verify the authentication token is authorized for ${env.IR_URL} and has access to the target project.`,
+    );
+  }
   if (response.status < 200 || response.status >= 300) {
     passThrough(failureReason(response.status, responseText), env, writeErr);
     return { passThrough: true };
