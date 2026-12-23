@@ -313,6 +313,19 @@ function matrixIdentity(value) {
   return { scanKey, scanLabel };
 }
 
+const JOB_VALUE_MAX_LENGTH = 255;
+const JOB_VALUE_CONTROL_CHARACTERS = /[\x00-\x1f\x7f]/;
+
+function validateJobValue(inputName, value) {
+  const length = [...value].length;
+  if (length > JOB_VALUE_MAX_LENGTH) {
+    throw new Error(`Invalid ${inputName}: must be at most ${JOB_VALUE_MAX_LENGTH} characters (got ${length}).`);
+  }
+  if (JOB_VALUE_CONTROL_CHARACTERS.test(value)) {
+    throw new Error(`Invalid ${inputName}: must not contain control characters.`);
+  }
+}
+
 function buildRuntimeEnv(inputReader = getInput, envSource = process.env) {
   const env = buildEnv({
     IR_URL: inputReader('api_url'),
@@ -371,6 +384,9 @@ function buildRuntimeEnv(inputReader = getInput, envSource = process.env) {
   const jobIdentifier = inputJobIdentifier && !isUnevaluatedExpression(inputJobIdentifier)
     ? inputJobIdentifier
     : derivedJobIdentifier;
+
+  validateJobValue('job_identifier', jobIdentifier);
+  validateJobValue('job_label', jobLabel);
 
   if (jobLabel) {
     env.PSE_JOB_LABEL = jobLabel;

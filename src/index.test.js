@@ -548,3 +548,18 @@ test('run derives both job values from GITHUB_JOB without explicit inputs', asyn
   assert.equal(bootstrapEnv.PSE_JOB_LABEL, 'build');
   assert.equal(bootstrapEnv.PSE_JOB_IDENTIFIER, 'build');
 });
+
+test('buildRuntimeEnv rejects job values the setup API would reject', () => {
+  const build = (inputs, envSource = {}) => buildRuntimeEnv((name) => ({ api_url: 'https://ir.example', ...inputs })[name] || '', envSource);
+
+  assert.throws(() => build({ job_identifier: 'a'.repeat(256) }), /Invalid job_identifier: must be at most 255 characters \(got 256\)\./);
+  assert.throws(() => build({ job_label: 'build\u0007' }), /Invalid job_label: must not contain control characters\./);
+  assert.throws(() => build({ job_label: 'tab\there' }), /Invalid job_label: must not contain control characters\./);
+  assert.throws(() => build({ job_label: 'del\u007f' }), /Invalid job_label: must not contain control characters\./);
+  assert.throws(() => build({}, { GITHUB_JOB: 'j'.repeat(256) }), /Invalid job_identifier/);
+
+  const ok = build({ job_identifier: 'é'.repeat(255), job_label: 'Build — Linux 🐧' });
+  assert.equal(ok.PSE_JOB_IDENTIFIER, 'é'.repeat(255));
+  assert.equal(ok.PSE_JOB_LABEL, 'Build — Linux 🐧');
+  assert.equal(build({ job_label: '😀'.repeat(255) }).PSE_JOB_LABEL.length, 510);
+});
