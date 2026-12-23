@@ -13,7 +13,6 @@ const {
   requestGithubOidcToken,
   reportFailure,
   run,
-  runBootstrap,
 } = require('./index');
 
 test('buildOidcExchangeUrl defaults to /oidc/exchange', () => {
@@ -134,59 +133,6 @@ test('reportFailure creates a clear GitHub error annotation without a public err
   assert.doesNotMatch(messages[0], /BAF-OIDC|Reference:/);
 });
 
-test('runBootstrap sets mode to native for docker-intercept or missing MODE', () => {
-  // MODE is docker-intercept
-  let env = {
-    IR_URL: 'https://ir.example',
-    IR_TOKEN: 'token',
-    MODE: 'docker-intercept',
-    RUNNER: 'github',
-  };
-  let called = false;
-  runBootstrap(env, (cmd, args, opts) => {
-    called = true;
-    // BOOTSTRAP_URL should have mode=native
-    assert.match(opts.env.BOOTSTRAP_URL, /mode=native/);
-  });
-  assert.ok(called);
-
-  // MODE is missing
-  env = {
-    IR_URL: 'https://ir.example',
-    IR_TOKEN: 'token',
-    RUNNER: 'github',
-  };
-  called = false;
-  runBootstrap(env, (cmd, args, opts) => {
-    called = true;
-    assert.match(opts.env.BOOTSTRAP_URL, /mode=native/);
-  });
-  assert.ok(called);
-
-  // MODE is something else
-  env = {
-    IR_URL: 'https://ir.example',
-    IR_TOKEN: 'token',
-    MODE: 'sidecar',
-    RUNNER: 'github',
-  };
-  called = false;
-  runBootstrap(env, (cmd, args, opts) => {
-    called = true;
-    assert.match(opts.env.BOOTSTRAP_URL, /mode=sidecar/);
-  });
-  assert.ok(called);
-});
-
-test('runBootstrap forwards classification mode only when set', () => {
-  const urls = [];
-  const capture = (cmd, args, opts) => urls.push(opts.env.BOOTSTRAP_URL);
-  runBootstrap({ IR_URL: 'https://ir.example', IR_TOKEN: 'token', IR_CLASSIFICATION_MODE: 'off' }, capture);
-  runBootstrap({ IR_URL: 'https://ir.example', IR_TOKEN: 'token' }, capture);
-  assert.match(urls[0], /[?&]classification=off(&|$)/);
-  assert.doesNotMatch(urls[1], /classification=/);
-});
-
 test('buildRuntimeEnv prefers the classification input over the environment', () => {
   const inputs = { api_url: 'https://ir.example', app_token: 'token', classification: ' OFF ' };
   const env = buildRuntimeEnv((name) => inputs[name] || '', { IR_CLASSIFICATION_MODE: 'native' });
@@ -204,7 +150,7 @@ test('buildRuntimeEnv rejects an unknown classification mode', () => {
   );
 });
 
-test('run passes pse_image_tag through to bootstrap environment', async () => {
+test('run passes pse_image_tag through to the collector environment', async () => {
   const inputs = {
     api_url: 'https://ir.example',
     app_token: 'token',
@@ -215,26 +161,18 @@ test('run passes pse_image_tag through to bootstrap environment', async () => {
     workdir: '/workspace',
     github_token: '',
   };
-  let execCall;
+  let bootstrapEnv;
 
   await run({
-    execFile: (...args) => {
-      execCall = args;
+    bootstrap: async (env) => {
+      bootstrapEnv = env;
     },
     inputReader: (name) => inputs[name] || '',
     envSource: { GITHUB_TOKEN: 'default-gh-token' },
   });
 
-  assert.equal(execCall[0], 'bash');
-  assert.equal(execCall[1][0], '-lc');
-  assert.match(execCall[1][1], /if ! curl -sSf -H "x-api-key: \$IR_TOKEN" "\$BOOTSTRAP_URL" \| bash; then/);
-  assert.match(execCall[1][1], /http_status=\$\(curl -sS -o \/dev\/null -w "%\{http_code\}" -H "x-api-key: \$IR_TOKEN" "\$BOOTSTRAP_URL" \|\| true\)/);
-  assert.match(execCall[1][1], /::error title=PSE bootstrap forbidden::Forbidden request from InvisiRisk bootstrap API\./);
-  assert.equal(execCall[2].env.PSE_IMAGE_TAG, 'release-2026-05');
-  assert.equal(execCall[2].env.GITHUB_TOKEN, 'default-gh-token');
-  assert.match(execCall[2].env.BOOTSTRAP_URL, /mode=sidecar/);
-  assert.doesNotMatch(execCall[2].env.BOOTSTRAP_URL, /api_key=/);
-  assert.doesNotMatch(execCall[2].env.BOOTSTRAP_URL, /ir_token=/);
+  assert.equal(bootstrapEnv.PSE_IMAGE_TAG, 'release-2026-05');
+  assert.equal(bootstrapEnv.GITHUB_TOKEN, 'default-gh-token');
 });
 
 test('run resolves token from env fallback', async () => {
@@ -248,19 +186,19 @@ test('run resolves token from env fallback', async () => {
     workdir: '/workspace',
     github_token: '',
   };
-  let execCall;
+  let bootstrapEnv;
 
   await run({
-    execFile: (...args) => {
-      execCall = args;
+    bootstrap: async (env) => {
+      bootstrapEnv = env;
     },
     inputReader: (name) => inputs[name] || '',
     envSource: { GITHUB_TOKEN: 'default-gh-token', IR_TOKEN: 'fallback-token' },
   });
 
-  assert.equal(execCall[2].env.IR_TOKEN, 'fallback-token');
-  assert.equal(execCall[2].env.PSE_IMAGE_TAG, 'latest');
-  assert.equal(execCall[2].env.GITHUB_TOKEN, 'default-gh-token');
+  assert.equal(bootstrapEnv.IR_TOKEN, 'fallback-token');
+  assert.equal(bootstrapEnv.PSE_IMAGE_TAG, 'latest');
+  assert.equal(bootstrapEnv.GITHUB_TOKEN, 'default-gh-token');
 });
 
 test('run logs use of a provided API token only at debug level', async () => {
@@ -271,7 +209,7 @@ test('run logs use of a provided API token only at debug level', async () => {
   try {
     for (const debugEnabled of ['false', 'true']) {
       await run({
-        execFile: () => {},
+        bootstrap: async () => {},
         inputReader: (name) => ({
           api_url: 'https://ir.example',
           app_token: 'provided-token',
@@ -303,12 +241,12 @@ test('run exchanges GitHub OIDC for token when app_token is missing', async () =
   const originalGithubEnv = process.env.GITHUB_ENV;
   process.env.GITHUB_ENV = githubEnvFile;
   const calls = [];
-  let execCall;
+  let bootstrapEnv;
 
   try {
     await run({
-      execFile: (...args) => {
-        execCall = args;
+      bootstrap: async (env) => {
+        bootstrapEnv = env;
       },
       inputReader: (name) => inputs[name] || '',
       envSource: {
@@ -359,7 +297,7 @@ test('run exchanges GitHub OIDC for token when app_token is missing', async () =
     branch: 'feature/oidc-context',
     workflow_id: 12345,
   });
-  assert.equal(execCall[2].env.IR_TOKEN, 'exchanged-runtime-token');
+  assert.equal(bootstrapEnv.IR_TOKEN, 'exchanged-runtime-token');
   assert.match(fs.readFileSync(githubEnvFile, 'utf8'), /IR_TOKEN=exchanged-runtime-token/);
 });
 
@@ -533,31 +471,28 @@ test('exchangeOidcForToken hides malformed response details from the user', asyn
   }, /unexpected secure sign-in response/);
 });
 
-test('run derives generic matrix job parameters for bootstrap', () => {
+test('run derives generic matrix job parameters for the collector', async () => {
   const inputs = {
     api_url: 'https://ir.example',
     app_token: 'token',
     github_token: '',
     matrix_obj: JSON.stringify({ name: 'ubuntu-2204', base_image: 'ubuntu:22.04' }, null, 2),
   };
-  let execCall;
+  let bootstrapEnv;
 
-  run({
-    execFile: (...args) => {
-      execCall = args;
+  await run({
+    bootstrap: async (env) => {
+      bootstrapEnv = env;
     },
     inputReader: (name) => inputs[name] || '',
     envSource: { GITHUB_TOKEN: 'default-gh-token', GITHUB_JOB: 'build' },
   });
 
-  assert.equal(execCall[2].env.PSE_JOB_LABEL, 'build ubuntu-2204');
-  assert.match(execCall[2].env.PSE_JOB_IDENTIFIER, /^build matrix-[0-9a-f]{8}$/);
-  const bootstrapUrl = new URL(execCall[2].env.BOOTSTRAP_URL);
-  assert.equal(bootstrapUrl.searchParams.get('job_label'), 'build ubuntu-2204');
-  assert.equal(bootstrapUrl.searchParams.get('job_identifier'), execCall[2].env.PSE_JOB_IDENTIFIER);
+  assert.equal(bootstrapEnv.PSE_JOB_LABEL, 'build ubuntu-2204');
+  assert.match(bootstrapEnv.PSE_JOB_IDENTIFIER, /^build matrix-[0-9a-f]{8}$/);
 });
 
-test('run forwards explicit generic job parameters without matrix decoration', () => {
+test('run forwards explicit generic job parameters without matrix decoration', async () => {
   const inputs = {
     api_url: 'https://ir.example',
     app_token: 'token',
@@ -566,21 +501,18 @@ test('run forwards explicit generic job parameters without matrix decoration', (
     job_label: 'Customer Build Linux',
     matrix_obj: JSON.stringify({ name: 'ubuntu-2204' }),
   };
-  let execCall;
+  let bootstrapEnv;
 
-  run({
-    execFile: (...args) => {
-      execCall = args;
+  await run({
+    bootstrap: async (env) => {
+      bootstrapEnv = env;
     },
     inputReader: (name) => inputs[name] || '',
     envSource: { GITHUB_TOKEN: 'default-gh-token', GITHUB_JOB: 'build' },
   });
 
-  assert.equal(execCall[2].env.PSE_JOB_IDENTIFIER, 'customer-build-linux');
-  assert.equal(execCall[2].env.PSE_JOB_LABEL, 'Customer Build Linux');
-  const bootstrapUrl = new URL(execCall[2].env.BOOTSTRAP_URL);
-  assert.equal(bootstrapUrl.searchParams.get('job_identifier'), 'customer-build-linux');
-  assert.equal(bootstrapUrl.searchParams.get('job_label'), 'Customer Build Linux');
+  assert.equal(bootstrapEnv.PSE_JOB_IDENTIFIER, 'customer-build-linux');
+  assert.equal(bootstrapEnv.PSE_JOB_LABEL, 'Customer Build Linux');
 });
 
 test('matrixIdentity separates the stable scan key from the readable scan label', () => {
@@ -597,22 +529,22 @@ test('matrixIdentity separates the stable scan key from the readable scan label'
   assert.equal(fallback.scanKey, matrixIdentity(JSON.stringify({ os: 'ubuntu-latest', node: 20 })).scanKey);
 });
 
-test('run derives both job values from GITHUB_JOB without explicit inputs', () => {
+test('run derives both job values from GITHUB_JOB without explicit inputs', async () => {
   const inputs = {
     api_url: 'https://ir.example',
     app_token: 'token',
     github_token: '',
   };
-  let execCall;
+  let bootstrapEnv;
 
-  run({
-    execFile: (...args) => {
-      execCall = args;
+  await run({
+    bootstrap: async (env) => {
+      bootstrapEnv = env;
     },
     inputReader: (name) => inputs[name] || '',
     envSource: { GITHUB_TOKEN: 'default-gh-token', GITHUB_JOB: 'build' },
   });
 
-  assert.equal(execCall[2].env.PSE_JOB_LABEL, 'build');
-  assert.equal(execCall[2].env.PSE_JOB_IDENTIFIER, 'build');
+  assert.equal(bootstrapEnv.PSE_JOB_LABEL, 'build');
+  assert.equal(bootstrapEnv.PSE_JOB_IDENTIFIER, 'build');
 });

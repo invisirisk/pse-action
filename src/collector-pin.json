@@ -1,0 +1,9 @@
+{
+  "version": "UNSET",
+  "sha256": {
+    "linux-amd64": "UNSET",
+    "linux-arm64": "UNSET",
+    "darwin-amd64": "UNSET",
+    "darwin-arm64": "UNSET"
+  }
+}
