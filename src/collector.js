@@ -50,16 +50,18 @@ function validatePin(pin = COLLECTOR_PIN) {
   return { version, sha256: digests };
 }
 
+const SUPPORTED_OS = ['linux', 'darwin'];
+const ARCH_NAMES = { x64: 'amd64', arm64: 'arm64' };
+
+// Returns { os, arch } for a platform the collector ships for, or { unsupported: reason }.
 function detectPlatform(platform = process.platform, arch = process.arch) {
-  let normalizedArch;
-  if (arch === 'x64') {
-    normalizedArch = 'amd64';
-  } else if (arch === 'arm64') {
-    normalizedArch = 'arm64';
-  } else {
-    throw new Error(`Unsupported architecture: ${arch}`);
+  if (!SUPPORTED_OS.includes(platform)) {
+    return { unsupported: `Unsupported operating system: ${platform}. pse-data-collector supports Linux and macOS.` };
   }
-  return { os: platform, arch: normalizedArch };
+  if (!ARCH_NAMES[arch]) {
+    return { unsupported: `Unsupported architecture: ${arch}. pse-data-collector supports x64 (amd64) and arm64.` };
+  }
+  return { os: platform, arch: ARCH_NAMES[arch] };
 }
 
 function bootstrapMode(mode) {
@@ -81,6 +83,26 @@ function escapeAnnotation(value) {
 
 function envFilePath(env) {
   return env.IR_ENV_FILE || DEFAULT_ENV_FILE;
+}
+
+function passThrough(reason, env, writeErr = (line) => process.stderr.write(`${line}\n`)) {
+  const rule = '======================================================================';
+  for (const line of [
+    rule,
+    'WARNING: BAF PASS-THROUGH MODE ACTIVATED',
+    rule,
+    `Reason: ${reason}`,
+    'Security inspection: DISABLED',
+    'Policy enforcement: DISABLED',
+    'Build execution: CONTINUES WITHOUT PROTECTION',
+    rule,
+  ]) {
+    writeErr(line);
+  }
+  if (env.GITHUB_ACTIONS === 'true') {
+    writeErr(`::warning title=BAF pass-through mode activated::${escapeAnnotation(reason)}`);
+  }
+  fs.appendFileSync(envFilePath(env), 'export PSE_PROXY_IP=""\n');
 }
 
 function setupError(title, message) {
@@ -114,8 +136,12 @@ function collectorEnv(env, mode, runner) {
 /**
  * Installs the pinned pse-data-collector and runs `pse-data-collector run`.
  *
- * Any failure fails setup: an unset pin, an unsupported architecture, an
- * unreachable InvisiRisk, a non-2xx download API status (401 and 403 keep their
+ * Runners on an OS or architecture the collector does not ship for (for
+ * example Windows) continue in pass-through mode, as before: banner, warning
+ * and `export PSE_PROXY_IP=""` in the persisted env file, with no request to
+ * InvisiRisk and nothing installed. This is the action's only pass-through path.
+ *
+ * Any other failure fails setup: an unset pin, an unreachable InvisiRisk, a non-2xx download API status (401 and 403 keep their
  * specific error annotations), a malformed response, a non-https download URL,
  * a failed binary download, a SHA-256 mismatch, a failed install, a non-zero
  * exit from `pse-data-collector run` or a missing persisted env file.
@@ -129,11 +155,16 @@ async function runBootstrap(env, {
   arch = process.arch,
   getuid = () => (typeof process.getuid === 'function' ? process.getuid() : -1),
   tmpdir = os.tmpdir(),
+  writeErr,
 } = {}) {
   const pinned = validatePin(pin);
   const mode = bootstrapMode(env.MODE);
   const runner = env.RUNNER || 'github';
   const target = detectPlatform(platform, arch);
+  if (target.unsupported) {
+    passThrough(target.unsupported, env, writeErr);
+    return { passThrough: true };
+  }
   log(`Detected OS=${target.os} arch=${target.arch}`);
 
   const query = new URLSearchParams({ arch: target.arch, os: target.os, version: pinned.version });

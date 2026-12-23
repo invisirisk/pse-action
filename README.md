@@ -19,7 +19,7 @@ InvisiRisk provides unparalleled protection for your software supply chain by en
 2. It installs `pse-data-collector`. The collector version and a SHA-256 digest for each supported OS and architecture (Linux and macOS, amd64 and arm64) are pinned in `src/collector-pin.json`. The action asks the InvisiRisk download API for that exact version, downloads it, checks its SHA-256 against the pin and only then installs it to `/usr/local/bin` (using `sudo` when not running as root). If the digest does not match, the step fails and nothing is installed or run.
 3. It runs `pse-data-collector run` with the configured mode, which sets up the proxy for the rest of the job. The post step runs `pse-data-collector cleanup`.
 
-The step fails if InvisiRisk cannot be reached, if the download API answers with an error status, if the download URL is not `https`, or if `pse-data-collector run` exits with a non-zero status. Whether a build continues in pass-through mode is decided by the collector.
+The step fails if InvisiRisk cannot be reached, if the download API answers with an error status, if the download URL is not `https`, or if `pse-data-collector run` exits with a non-zero status. On an operating system or architecture the collector does not support (for example Windows), the build continues in pass-through mode as before: a warning is shown, nothing is installed and the job runs without inspection. Otherwise, whether a build continues in pass-through mode is decided by the collector.
 
 Maintainers update the pinned collector with `IR_TOKEN=... scripts/update-collector-pin.sh <version>` and cross-check the digests against the collector's release build before committing. The action refuses to run while the pin is unset.
 

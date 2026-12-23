@@ -224,11 +224,59 @@ test('runBootstrap fails when the download API response has no download_url', as
   assert.equal(ctx.execCalls.length, 0);
 });
 
-test('runBootstrap fails on an unsupported architecture', async (t) => {
-  const ctx = setup(t);
+const BANNER_RULE = '======================================================================';
 
-  await assert.rejects(runBootstrap(ctx.env, { ...ctx.options, arch: 'ia32' }), /Unsupported architecture: ia32/);
-  assert.equal(ctx.fetchCalls.length, 0);
+for (const { platform, arch, reason } of [
+  { platform: 'win32', arch: 'x64', reason: 'Unsupported operating system: win32. pse-data-collector supports Linux and macOS.' },
+  { platform: 'freebsd', arch: 'arm64', reason: 'Unsupported operating system: freebsd. pse-data-collector supports Linux and macOS.' },
+  { platform: 'linux', arch: 'ia32', reason: 'Unsupported architecture: ia32. pse-data-collector supports x64 (amd64) and arm64.' },
+]) {
+  test(`runBootstrap passes through without any request on ${platform}/${arch}`, async (t) => {
+    const ctx = setup(t);
+    const stderr = [];
+    fs.writeFileSync(ctx.env.IR_ENV_FILE, 'export EXISTING="1"\n');
+
+    const result = await runBootstrap(ctx.env, {
+      ...ctx.options,
+      platform,
+      arch,
+      writeErr: (line) => stderr.push(line),
+    });
+
+    assert.deepEqual(result, { passThrough: true });
+    assert.deepEqual(stderr, [
+      BANNER_RULE,
+      'WARNING: BAF PASS-THROUGH MODE ACTIVATED',
+      BANNER_RULE,
+      `Reason: ${reason}`,
+      'Security inspection: DISABLED',
+      'Policy enforcement: DISABLED',
+      'Build execution: CONTINUES WITHOUT PROTECTION',
+      BANNER_RULE,
+      `::warning title=BAF pass-through mode activated::${reason}`,
+    ]);
+    assert.equal(fs.readFileSync(ctx.env.IR_ENV_FILE, 'utf8'), 'export EXISTING="1"\nexport PSE_PROXY_IP=""\n');
+    assert.equal(ctx.fetchCalls.length, 0);
+    assert.equal(ctx.execCalls.length, 0);
+    assert.equal(fs.existsSync(ctx.env.INSTALL_DIR), false);
+  });
+}
+
+test('runBootstrap pass-through omits the warning annotation outside GitHub Actions', async (t) => {
+  const ctx = setup(t, { env: { GITHUB_ACTIONS: '' } });
+  const stderr = [];
+
+  await runBootstrap(ctx.env, { ...ctx.options, platform: 'win32', writeErr: (line) => stderr.push(line) });
+
+  assert.equal(stderr.some((line) => line.startsWith('::warning')), false);
+  assert.equal(fs.readFileSync(ctx.env.IR_ENV_FILE, 'utf8'), 'export PSE_PROXY_IP=""\n');
+});
+
+test('runBootstrap still requires a complete pin on unsupported platforms', async (t) => {
+  const ctx = setup(t, { pin: { version: 'UNSET', sha256: {} } });
+
+  await assert.rejects(runBootstrap(ctx.env, { ...ctx.options, platform: 'win32' }), /pin in src\/collector-pin\.json is not set/);
+  assert.equal(fs.existsSync(ctx.env.IR_ENV_FILE), false);
 });
 
 test('runBootstrap installs the verified binary with sudo and runs the collector', async (t) => {
