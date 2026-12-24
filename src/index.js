@@ -350,17 +350,6 @@ function buildRuntimeEnv(inputReader = getInput, envSource = process.env) {
     env.IR_CLASSIFICATION_MODE = normalized;
   }
 
-  const legacySharedCa = pick(inputReader('legacy_shared_ca'), envSource.PSE_LEGACY_SHARED_CA);
-  if (legacySharedCa) {
-    const normalized = legacySharedCa.toLowerCase();
-    if (normalized !== 'true' && normalized !== 'false') {
-      throw new Error(`Invalid legacy_shared_ca "${legacySharedCa}". Use true or false.`);
-    }
-    if (normalized === 'true') {
-      env.PSE_LEGACY_SHARED_CA = 'true';
-    }
-  }
-
   const debug = pick(inputReader('debug'));
   if (debug === 'true') {
     env.DEBUG = 'true';
