@@ -15,7 +15,7 @@ InvisiRisk provides unparalleled protection for your software supply chain by en
 
 Blocking InvisiRisk policy violations and /end finalization failures now fail the workflow during the action post step. Ordinary teardown issues still remain non-blocking so cleanup problems do not mask the underlying build result.
 
-If setup is rejected (for example an unauthorized token or a failed bootstrap request), or the API cannot be reached, the action prints a `BAF PASS-THROUGH MODE ACTIVATED` warning with the reason and lets the job continue without protection.
+If setup is rejected (for example a failed bootstrap request), or the API cannot be reached, the action prints a `BAF PASS-THROUGH MODE ACTIVATED` warning with the reason and lets the job continue without protection. A `401 Unauthorized` response is the exception: the action prints a `PSE bootstrap unauthorized` error and fails the job.
 
 Use the `classification` action input to choose request classification: `native` (default) or `off`. The `IR_CLASSIFICATION_MODE` environment variable works too; the input wins when both are set.
 

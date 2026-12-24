@@ -357,7 +357,8 @@ elif [[ "$http_status" == 2?? ]]; then
   command -v pse-data-collector >/dev/null 2>&1 || exit ${PASS_THROUGH_EXIT_CODE}
   exit 0
 elif [ "$http_status" = "401" ]; then
-  reason="Unauthorized request"
+  echo "::error title=PSE bootstrap unauthorized::Unauthorized request from InvisiRisk bootstrap API. Verify the authentication token is valid for $IR_URL."
+  exit 1
 else
   reason=$(tr -d '\\n' < "$bootstrap_file" | sed -nE 's/.*"(detail|message|error)"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\2/p')
   if [ -z "$reason" ]; then

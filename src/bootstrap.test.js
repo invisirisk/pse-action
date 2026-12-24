@@ -10,7 +10,7 @@ for (const scenario of [
   { status: '200', transport: 0, script: 0, expected: 0 },
   { status: '200', transport: 0, script: 42, expected: 42 },
   { status: '200', transport: 0, script: 0, expected: 44, collectorMissing: true },
-  { status: '401', transport: 0, expected: 44, reason: 'Unauthorized request', body: '{"message":"Unauthorized"}' },
+  { status: '401', transport: 0, expected: 1, title: 'PSE bootstrap unauthorized', error: 'Unauthorized request from InvisiRisk bootstrap API. Verify the authentication token is valid for https://example.invalid.', body: '{"message":"Unauthorized"}' },
   { status: '403', transport: 0, expected: 44, reason: 'Access denied' },
   { status: '403', transport: 0, expected: 44, reason: 'Upgrade your plan.', body: '{"detail":"Upgrade your plan."}' },
   { status: '404', transport: 0, expected: 44, reason: 'Service not found' },
@@ -69,6 +69,10 @@ exit "$CURL_EXIT"
         assert.ok(result.stdout.includes(`::warning title=BAF pass-through mode activated::${annotation}\n`), result.stdout);
         assert.doesNotMatch(result.stdout, /::error/);
       }
+      if (scenario.error) {
+        assert.ok(result.stdout.includes(`::error title=${scenario.title}::${scenario.error}\n`), result.stdout);
+        assert.doesNotMatch(result.stdout, /PASS-THROUGH/);
+      }
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -114,7 +118,7 @@ printf '%s' "$RESPONSE_STATUS"
     });
     const quiet = (file, args, options) => execFileSync(file, args, { ...options, stdio: 'ignore' });
 
-    assert.equal(runBootstrap(environment('401', '{"message":"Unauthorized"}'), quiet), false);
+    assert.throws(() => runBootstrap(environment('401', '{"message":"Unauthorized"}'), quiet), /PSE bootstrap failed/);
     assert.equal(runBootstrap(environment('403', '{"detail":"Upgrade your plan."}'), quiet), false);
     assert.equal(runBootstrap(environment('200', 'exit 0'), quiet), true);
     assert.throws(() => runBootstrap(environment('200', 'exit 42'), quiet), /PSE bootstrap failed/);
