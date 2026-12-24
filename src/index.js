@@ -1,5 +1,5 @@
-const { execFileSync } = require('child_process');
 const { createHash } = require('crypto');
+const { runBootstrap } = require('./collector');
 const { getRequestErrorMessage, OIDC_MESSAGES } = require('./messages');
 const { buildEnv, exportVariable, getInput, handleDeprecatedInputs, maskSecret, pick, saveState } = require('./utils');
 
@@ -313,46 +313,16 @@ function matrixIdentity(value) {
   return { scanKey, scanLabel };
 }
 
-function runBootstrap(env, execFile = execFileSync) {
-  const bootstrapUrl = new URL('/ingestionapi/v1/pse/bootstrap', env.IR_URL);
-  const bootstrapParams = new URLSearchParams({
-    //? for backwards compatibility, if MODE is `docker-intercept`, we want to use native mode for the bootstrap script
-    mode: !env.MODE || env.MODE === "docker-intercept" ? "native" : env.MODE,
-    runner: env.RUNNER || 'github',
-  });
-  if (env.IR_CLASSIFICATION_MODE) {
-    bootstrapParams.set('classification', env.IR_CLASSIFICATION_MODE);
-  }
-  if (env.PSE_JOB_IDENTIFIER) {
-    bootstrapParams.set('job_identifier', env.PSE_JOB_IDENTIFIER);
-  }
-  if (env.PSE_JOB_LABEL) {
-    bootstrapParams.set('job_label', env.PSE_JOB_LABEL);
-  }
-  bootstrapUrl.search = bootstrapParams.toString();
+const JOB_VALUE_MAX_LENGTH = 255;
+const JOB_VALUE_CONTROL_CHARACTERS = /[\x00-\x1f\x7f]/;
 
-  env.BOOTSTRAP_URL = bootstrapUrl.toString();
-
-  const bootstrapCommand = `
-set -euo pipefail
-if ! curl -sSf -H "x-api-key: $IR_TOKEN" "$BOOTSTRAP_URL" | bash; then
-  http_status=$(curl -sS -o /dev/null -w "%{http_code}" -H "x-api-key: $IR_TOKEN" "$BOOTSTRAP_URL" || true)
-  if [ "$http_status" = "401" ]; then
-    echo "::error title=PSE bootstrap unauthorized::Unauthorized request from InvisiRisk bootstrap API. Verify the authentication token is valid for $IR_URL."
-  elif [ "$http_status" = "403" ]; then
-    echo "::error title=PSE bootstrap forbidden::Forbidden request from InvisiRisk bootstrap API. Verify the authentication token is authorized for $IR_URL and has access to the target project."
-  fi
-  exit 1
-fi
-`;
-
-  try {
-    execFile('bash', ['-lc', bootstrapCommand], {
-      stdio: 'inherit',
-      env,
-    });
-  } catch (error) {
-    throw new Error('PSE bootstrap failed. See the annotated error above for details.');
+function validateJobValue(inputName, value) {
+  const length = [...value].length;
+  if (length > JOB_VALUE_MAX_LENGTH) {
+    throw new Error(`Invalid ${inputName}: must be at most ${JOB_VALUE_MAX_LENGTH} characters (got ${length}).`);
+  }
+  if (JOB_VALUE_CONTROL_CHARACTERS.test(value)) {
+    throw new Error(`Invalid ${inputName}: must not contain control characters.`);
   }
 }
 
@@ -415,6 +385,9 @@ function buildRuntimeEnv(inputReader = getInput, envSource = process.env) {
     ? inputJobIdentifier
     : derivedJobIdentifier;
 
+  validateJobValue('job_identifier', jobIdentifier);
+  validateJobValue('job_label', jobLabel);
+
   if (jobLabel) {
     env.PSE_JOB_LABEL = jobLabel;
   }
@@ -426,10 +399,10 @@ function buildRuntimeEnv(inputReader = getInput, envSource = process.env) {
 }
 
 async function run({
-  execFile = execFileSync,
   inputReader = getInput,
   envSource = process.env,
   fetchImpl = fetch,
+  bootstrap = runBootstrap,
 } = {}) {
   const env = buildRuntimeEnv(inputReader, envSource);
 
@@ -455,15 +428,16 @@ async function run({
       fetchImpl,
       debugEnabled,
     });
-    maskSecret(env.IR_TOKEN);
+    // Exporting first rejects a token containing a line break before anything is logged.
     exportVariable('IR_TOKEN', env.IR_TOKEN);
+    maskSecret(env.IR_TOKEN);
     info('Secure sign-in succeeded.');
   } else {
     debug(debugEnabled, 'Using provided API token.');
   }
 
   console.log(`Running PSE setup in ${env.MODE || 'native'} mode...`);
-  runBootstrap(env, execFile);
+  await bootstrap(env, { fetchImpl });
   saveState('pse_setup_completed', 'true');
 }
 
@@ -489,6 +463,5 @@ module.exports = {
   requestGithubWorkflowContext,
   requestGithubOidcToken,
   reportFailure,
-  runBootstrap,
   run,
 };

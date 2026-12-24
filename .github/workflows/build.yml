@@ -6,6 +6,8 @@ on:
     branches:
       - main
       - develop
+    tags:
+      - '*'
 
 jobs:
   build:
@@ -19,5 +21,11 @@ jobs:
           cache: npm
 
       - run: npm ci
+      - run: bash -n scripts/update-collector-pin.sh
+
+      # Releases (pushes to main and tags) must carry a complete collector pin; elsewhere this only warns.
+      - name: Check collector pin
+        run: node scripts/check-collector-pin.js ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && '--strict' || '' }}
+
       - run: npm test
       - run: npm run build
