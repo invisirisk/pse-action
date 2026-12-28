@@ -227,9 +227,8 @@ test('run passes pse_image_tag through to bootstrap environment', async () => {
 
   assert.equal(execCall[0], 'bash');
   assert.equal(execCall[1][0], '-lc');
-  assert.match(execCall[1][1], /if ! curl -sSf -H "x-api-key: \$IR_TOKEN" "\$BOOTSTRAP_URL" \| bash; then/);
-  assert.match(execCall[1][1], /http_status=\$\(curl -sS -o \/dev\/null -w "%\{http_code\}" -H "x-api-key: \$IR_TOKEN" "\$BOOTSTRAP_URL" \|\| true\)/);
-  assert.match(execCall[1][1], /::error title=PSE bootstrap forbidden::Forbidden request from InvisiRisk bootstrap API\./);
+  assert.match(execCall[1][1], /http_status=\$\(curl -sS -o "\$bootstrap_file" -w "%\{http_code\}" -H "x-api-key: \$IR_TOKEN" "\$BOOTSTRAP_URL"\)/);
+  assert.match(execCall[1][1], /WARNING: BAF PASS-THROUGH MODE ACTIVATED/);
   assert.equal(execCall[2].env.PSE_IMAGE_TAG, 'release-2026-05');
   assert.equal(execCall[2].env.GITHUB_TOKEN, 'default-gh-token');
   assert.match(execCall[2].env.BOOTSTRAP_URL, /mode=sidecar/);
@@ -615,4 +614,46 @@ test('run derives both job values from GITHUB_JOB without explicit inputs', () =
 
   assert.equal(execCall[2].env.PSE_JOB_LABEL, 'build');
   assert.equal(execCall[2].env.PSE_JOB_IDENTIFIER, 'build');
+});
+
+test('run records setup completion only when bootstrap did not pass through', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pse-state-'));
+  const stateFile = path.join(directory, 'state');
+  const envFile = path.join(directory, 'env');
+  const saved = { GITHUB_STATE: process.env.GITHUB_STATE, GITHUB_ENV: process.env.GITHUB_ENV, TMPDIR: process.env.TMPDIR };
+  process.env.GITHUB_STATE = stateFile;
+  process.env.GITHUB_ENV = envFile;
+  process.env.TMPDIR = directory;
+  const inputs = { api_url: 'https://ir.example', app_token: 'token' };
+  const runWith = (execFile) => run({ execFile, inputReader: (name) => inputs[name] || '', envSource: {} });
+  try {
+    fs.writeFileSync(stateFile, '');
+    fs.writeFileSync(envFile, '');
+    await runWith(() => {
+      const error = new Error('pass-through');
+      error.status = 44;
+      throw error;
+    });
+    const placeholder = path.join(directory, 'pse-pass-through-ca.pem');
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), `pse_setup_started=true${os.EOL}`);
+    assert.equal(fs.readFileSync(envFile, 'utf8'), `PSE_PROXY_IP=${os.EOL}PSE_CA_CERT_PATH=${placeholder}${os.EOL}`);
+    assert.equal(fs.statSync(placeholder).size, 0);
+
+    fs.writeFileSync(stateFile, '');
+    fs.writeFileSync(envFile, '');
+    await runWith(() => {});
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), `pse_setup_started=true${os.EOL}pse_setup_completed=true${os.EOL}`);
+    assert.equal(fs.readFileSync(envFile, 'utf8'), '');
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+    delete process.env.PSE_PROXY_IP;
+    delete process.env.PSE_CA_CERT_PATH;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
