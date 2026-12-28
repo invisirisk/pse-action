@@ -36,7 +36,7 @@ inputs:
     required: false
     default: 'native'
   classification:
-    description: 'Request classification mode for PSE: "native" (default) runs the ML models locally, "external" uses the InvisiRisk classification API, "off" disables classification.'
+    description: 'Request classification mode for PSE: "native" (default) runs the ML models locally, "off" disables classification.'
     required: false
     default: ''
   pse_image_tag:

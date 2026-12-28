@@ -42,12 +42,27 @@ function run(spawn = spawnSync, stdout = process.stdout, stderr = process.stderr
   return result.signal ? 1 : 0;
 }
 
+function runPartialCleanup(spawn, stdout, stderr) {
+  let status;
+  try {
+    status = run(spawn, stdout, stderr);
+  } catch {
+    return;
+  }
+  if (status !== 0) {
+    stderr.write(`PSE cleanup after an incomplete setup exited with status ${status}; continuing.\n`);
+  }
+}
+
 function main(spawn = spawnSync, exit = process.exit, stdout = process.stdout, stderr = process.stderr, stateReader = getState) {
   try {
     if (handleDeprecatedInputs(true)) {
       return;
     }
     if (stateReader('pse_setup_completed') !== 'true') {
+      if (stateReader('pse_setup_started') === 'true') {
+        runPartialCleanup(spawn, stdout, stderr);
+      }
       return;
     }
     const status = run(spawn, stdout, stderr);
